@@ -29,13 +29,14 @@
 
     <main>
       <section class="hero">
-        <h1>Файл с телефона — на ESP32 по BLE</h1>
+        <h1>Файл на STM32 по SPP</h1>
         <p class="lede">
-          Выберите устройство, укажите файл и отправьте его простым протоколом с прогрессом и SHA-256.
+          Протокол с прогрессом и SHA-256. Реальный путь — Bluetooth Classic SPP.
+          В браузере Classic недоступен: жмите «Симулятор» для проверки.
         </p>
         <div class="hero-actions">
-          <button type="button" id="connectBtn" class="primary">Подключить ESP32</button>
-          <button type="button" id="simBtn" class="ghost">Симулятор</button>
+          <button type="button" id="simBtn" class="primary">Симулятор</button>
+          <button type="button" id="connectBtn" class="ghost" title="Только BLE GATT, не Classic SPP">BLE (опц.)</button>
           <button type="button" id="disconnectBtn" class="ghost" disabled>Отключить</button>
         </div>
       </section>
@@ -93,7 +94,9 @@
         <p>
           Протокол v1 —
           <a href="./PROTOCOL.md">PROTOCOL.md</a>
-          · BLE: Chrome на Android · локально: кнопка «Симулятор» +
+          · STM32:
+          <code>firmware/BleFilesSPP</code>
+          · тест UI:
           <code>python emulator/dev_server.py</code>
         </p>
       </section>

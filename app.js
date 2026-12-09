@@ -1,6 +1,7 @@
 import {
   UUIDs,
   Msg,
+  Stream,
   DEFAULT_CHUNK_SIZE,
   MAX_CHUNK_RETRIES,
   ACK_TIMEOUT_MS,
@@ -10,6 +11,8 @@ import {
   buildEnd,
   buildAbort,
   parseControl,
+  encodeFrame,
+  FrameParser,
   sha256,
   hex,
   sanitizeFileName,
@@ -20,9 +23,6 @@ import {
 } from "./protocol.js";
 
 const $ = (id) => document.getElementById(id);
-
-const CHAN_CTRL = 0x00;
-const CHAN_DATA = 0x01;
 
 const ui = {
   support: $("supportBanner"),
@@ -55,6 +55,8 @@ let controlChar = null;
 let dataChar = null;
 /** @type {WebSocket | null} */
 let simWs = null;
+/** @type {FrameParser | null} */
+let simParser = null;
 
 let mtuPayload = 180;
 let maxFileSize = 0;
@@ -129,12 +131,10 @@ function refreshActions() {
 function checkSupport() {
   const ble = "bluetooth" in navigator;
   const secure = window.isSecureContext;
-  if (!ble || !secure) {
-    ui.support.hidden = false;
-    ui.support.textContent = !secure
-      ? "Нужен HTTPS или localhost. Для проверки без BLE: python emulator/dev_server.py → «Симулятор»."
-      : "Web Bluetooth нет в этом браузере. На десктопе жмите «Симулятор» (нужен emulator/dev_server.py).";
-  }
+  // Classic SPP недоступен в браузере — симулятор всегда основной путь проверки.
+  ui.support.hidden = false;
+  ui.support.textContent =
+    "Цель: STM32 + Bluetooth Classic SPP. Браузер SPP не умеет — жмите «Симулятор» (python emulator/dev_server.py). На телефоне нужен native RFCOMM-клиент.";
   refreshActions();
 }
 
@@ -214,10 +214,7 @@ function clearPendingDisconnect() {
 async function writeControl(bytes) {
   if (mode === "sim") {
     if (!simWs || simWs.readyState !== WebSocket.OPEN) throw new Error("симулятор не подключён");
-    const frame = new Uint8Array(1 + bytes.length);
-    frame[0] = CHAN_CTRL;
-    frame.set(bytes, 1);
-    simWs.send(frame);
+    simWs.send(encodeFrame(Stream.CHAN_CTRL, bytes));
     return;
   }
   await controlChar.writeValueWithResponse(bytes);
@@ -230,11 +227,7 @@ async function writeDataPieces(bytes) {
     const end = Math.min(offset + mtuPayload, bytes.length);
     const slice = bytes.subarray(offset, end);
     if (mode === "sim") {
-      const frame = new Uint8Array(1 + slice.length);
-      frame[0] = CHAN_DATA;
-      frame.set(slice, 1);
-      simWs.send(frame);
-      // give the event loop a tick so ACKs can arrive between chunks
+      simWs.send(encodeFrame(Stream.CHAN_DATA, slice));
       await new Promise((r) => setTimeout(r, 0));
     } else if (dataChar.properties.writeWithoutResponse) {
       await dataChar.writeValueWithoutResponse(slice);
@@ -329,16 +322,19 @@ function connectSim() {
   log(`Симулятор: ${url}`);
   setLink("connecting", "подключение…");
   mode = "sim";
-  ui.deviceName.textContent = "Python ESP32 emu";
+  ui.deviceName.textContent = "Python STM32/SPP emu";
 
   const ws = new WebSocket(url);
   ws.binaryType = "arraybuffer";
   simWs = ws;
+  simParser = new FrameParser((channel, payload) => {
+    if (channel === Stream.CHAN_CTRL) handleControlPayload(payload);
+  });
 
   ws.addEventListener("open", async () => {
     try {
       setLink("connected", "симулятор");
-      log("WebSocket симулятор на связи");
+      log("Симулятор SPP/stream на связи");
       await handshake();
       refreshActions();
     } catch (err) {
@@ -348,9 +344,7 @@ function connectSim() {
   });
 
   ws.addEventListener("message", (ev) => {
-    const buf = new Uint8Array(ev.data);
-    if (buf.length < 2 || buf[0] !== CHAN_CTRL) return;
-    handleControlPayload(buf.subarray(1));
+    simParser?.feed(new Uint8Array(ev.data));
   });
 
   ws.addEventListener("close", () => {
@@ -360,6 +354,7 @@ function connectSim() {
     clearPendingDisconnect();
     if (transferring) abortRequested = true;
     simWs = null;
+    simParser = null;
     mode = null;
     ui.deviceName.textContent = "—";
     ui.mtuValue.textContent = "—";
@@ -395,6 +390,7 @@ async function disconnect() {
     controlChar = null;
     dataChar = null;
     simWs = null;
+    simParser = null;
     ui.deviceName.textContent = "—";
     ui.mtuValue.textContent = "—";
     setLink("idle", "нет связи");

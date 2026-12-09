@@ -28,6 +28,93 @@ export const MAX_NAME_LEN = 64;
 export const MAX_CHUNK_RETRIES = 3;
 export const ACK_TIMEOUT_MS = 10_000;
 
+/** SPP / UART stream framing */
+export const Stream = Object.freeze({
+  SYNC0: 0xbf,
+  SYNC1: 0x53,
+  CHAN_CTRL: 0x00,
+  CHAN_DATA: 0x01,
+});
+
+export function encodeFrame(channel, payload) {
+  const length = payload.length;
+  if (length > 0xffff) throw new Error("frame too large");
+  const out = new Uint8Array(5 + length + 1);
+  out[0] = Stream.SYNC0;
+  out[1] = Stream.SYNC1;
+  out[2] = channel & 0xff;
+  out[3] = length & 0xff;
+  out[4] = (length >> 8) & 0xff;
+  out.set(payload, 5);
+  let xor = out[2] ^ out[3] ^ out[4];
+  for (let i = 0; i < length; i++) xor ^= payload[i];
+  out[5 + length] = xor & 0xff;
+  return out;
+}
+
+/** Incremental SPP frame parser */
+export class FrameParser {
+  constructor(onFrame) {
+    this.onFrame = onFrame;
+    this.reset();
+  }
+
+  reset() {
+    this.sync = 0;
+    this.hdrGot = 0;
+    this.channel = 0;
+    this.length = 0;
+    this.got = 0;
+    this.payload = null;
+    this.xor = 0;
+  }
+
+  feed(bytes) {
+    for (let i = 0; i < bytes.length; i++) this._byte(bytes[i]);
+  }
+
+  _byte(b) {
+    if (this.sync === 0) {
+      if (b === Stream.SYNC0) this.sync = 1;
+      return;
+    }
+    if (this.sync === 1) {
+      if (b === Stream.SYNC1) {
+        this.sync = 2;
+        this.hdrGot = 0;
+        this.got = 0;
+      } else if (b === Stream.SYNC0) this.sync = 1;
+      else this.sync = 0;
+      return;
+    }
+    if (this.hdrGot < 3) {
+      if (this.hdrGot === 0) {
+        this.channel = b;
+        this.xor = b;
+      } else if (this.hdrGot === 1) {
+        this.length = b;
+        this.xor ^= b;
+      } else {
+        this.length |= b << 8;
+        this.xor ^= b;
+        this.payload = new Uint8Array(this.length);
+        this.got = 0;
+      }
+      this.hdrGot++;
+      return;
+    }
+    if (this.got < this.length) {
+      this.payload[this.got++] = b;
+      this.xor ^= b;
+      return;
+    }
+    if (b === (this.xor & 0xff)) this.onFrame(this.channel, this.payload);
+    this.sync = 0;
+    this.hdrGot = 0;
+    this.got = 0;
+  }
+}
+
 const te = new TextEncoder();
 const td = new TextDecoder();
 

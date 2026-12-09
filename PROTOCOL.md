@@ -1,15 +1,46 @@
 # BleFiles Protocol v1
 
-Минимальный BLE-протокол передачи файла с телефона (Web Bluetooth) на ESP32.
+Минимальный протокол передачи файла на MCU с прогрессом и SHA-256.
+
+**Основной транспорт (этот проект):** Bluetooth **Classic SPP** (байтный поток UART) → **STM32**  
+(`firmware/BleFilesSPP`).
 
 - endianness: **little-endian**
 - хэш: **SHA-256** (32 байта)
-- транспорт: **GATT**, две характеристики
 - кодировка имён: **UTF-8**
+
+> Web Bluetooth / браузер **не поддерживают** Classic SPP.  
+> Страница в репозитории проверяет протокол через WebSocket-симулятор с тем же framing.  
+> На телефоне нужен native RFCOMM-клиент (см. `android/SppSenderNotes.md`).
 
 ---
 
-## 1. GATT
+## 0. Stream framing (SPP / UART)
+
+Один байтовый поток. Кадр:
+
+```
+offset  size  field
+0       1     sync0 = 0xBF
+1       1     sync1 = 0x53
+2       1     channel          // 0=Control, 1=Data
+3       2     length           // u16 LE, длина payload
+5       N     payload
+5+N     1     xor              // XOR(channel, length_lo, length_hi, payload…)
+```
+
+| channel | содержимое payload |
+|---------|-------------------|
+| `0x00` | Control-сообщение (см. ниже) |
+| `0x01` | Сырые байты текущего чанка (кусок ≤ `mtu_payload` из HELLO_ACK) |
+
+Семантика Control/Data как у логических каналов: после `CHUNK_META` идут Data-кадры суммарно на `length` байт чанка, затем ждём `CHUNK_ACK`.
+
+Рекомендуемые умолчания SPP: `mtu_payload` / max Data payload = **512**, `chunk_size` = **2048**.
+
+---
+
+## 1. Альтернатива: BLE GATT (не основной путь)
 
 | Роль | UUID |
 |------|------|
@@ -17,24 +48,15 @@
 | Control (write + notify) | `bf100001-1a2b-3c4d-5e6f-7a8b9c0d1e2f` |
 | Data (write / write-without-response) | `bf100002-1a2b-3c4d-5e6f-7a8b9c0d1e2f` |
 
-Рекомендации для ESP32:
-
-- рекламировать Service UUID (чтобы браузер мог фильтровать);
-- имя устройства, например `BleFiles-ESP`;
-- на Control включить CCCD (notify);
-- Data предпочтительно `WRITE_NR` (без ответа) для скорости;
-- после connect по возможности запросить MTU ≥ 247.
+На BLE framing §0 **не нужен**: Control и Data — разные характеристики.  
+Библиотека ESP32: `firmware/BleFiles` (legacy/опционально).
 
 ---
 
-## 2. Роли характеристик
+## 2. Роли Control / Data
 
-**Control** — служебные сообщения целиком (BEGIN, ACK, END, ERROR).  
-Одно сообщение = одна запись / один notify. Максимальный размер сообщения Control ≤ `mtu_payload` из HELLO_ACK (обычно 180…512).
-
-**Data** — только сырые байты текущего чанка.  
-Чанк размера `chunk_size` режется на куски ≤ `mtu_payload` и пишется подряд в Data.  
-После последней записи чанка клиент ждёт `CHUNK_ACK` по Control.
+**Control** — HELLO, BEGIN, CHUNK_META, END, ABORT и все ACK/ERROR.  
+**Data** — только байты чанка (на SPP — в кадрах channel=1).
 
 ---
 
