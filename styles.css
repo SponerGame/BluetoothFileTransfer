@@ -230,13 +230,45 @@ button:disabled {
 
 .panel {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
-  margin-bottom: 1.25rem;
+  margin-bottom: 0.85rem;
   padding: 0.9rem 0;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   animation: rise 0.8s 0.16s ease-out both;
+}
+
+@media (min-width: 560px) {
+  .panel {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.status-hint {
+  margin: 0 0 0.85rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid rgba(94, 200, 255, 0.28);
+  background: rgba(94, 200, 255, 0.07);
+  color: #cfefff;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.status-hint[data-kind="ok"] {
+  border-color: rgba(46, 230, 166, 0.35);
+  background: rgba(46, 230, 166, 0.08);
+  color: #b8ffe0;
+}
+
+.status-hint[data-kind="warn"] {
+  border-color: rgba(240, 198, 116, 0.4);
+  background: rgba(240, 198, 116, 0.08);
+  color: #ffe6a8;
+}
+
+.proto-actions {
+  margin-bottom: 1.1rem;
 }
 
 .stat-label {
@@ -281,9 +313,20 @@ button:disabled {
   animation: pulse 1.1s ease-in-out infinite;
 }
 
-.pill[data-state="connected"] {
+.pill[data-state="connected"],
+.pill[data-state="ready"] {
   color: var(--ok);
   border-color: rgba(46, 230, 166, 0.45);
+}
+
+.pill[data-state="spp"] {
+  color: var(--accent-2);
+  border-color: rgba(94, 200, 255, 0.45);
+}
+
+.pill[data-state="missing"] {
+  color: var(--warn);
+  border-color: rgba(240, 198, 116, 0.4);
 }
 
 @keyframes pulse {

@@ -57,14 +57,24 @@
           <span id="deviceName" class="stat-value">—</span>
         </div>
         <div class="stat">
-          <span class="stat-label">связь</span>
-          <span id="linkStatus" class="stat-value pill" data-state="idle">нет связи</span>
+          <span class="stat-label">транспорт SPP</span>
+          <span id="linkStatus" class="stat-value pill" data-state="idle">нет</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">протокол</span>
+          <span id="protoStatus" class="stat-value pill" data-state="idle">нет</span>
         </div>
         <div class="stat">
           <span class="stat-label">mtu payload</span>
           <span id="mtuValue" class="stat-value mono">—</span>
         </div>
       </section>
+
+      <p id="statusHint" class="status-hint" hidden></p>
+
+      <div class="hero-actions proto-actions">
+        <button type="button" id="helloBtn" class="ghost" disabled>Проверить протокол</button>
+      </div>
 
       <section class="transfer" aria-label="Передача">
         <label id="dropZone" class="drop">

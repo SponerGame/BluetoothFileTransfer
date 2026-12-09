@@ -31,9 +31,12 @@ const ui = {
   sppBtn: $("sppBtn"),
   simBtn: $("simBtn"),
   disconnectBtn: $("disconnectBtn"),
+  helloBtn: $("helloBtn"),
   baudSelect: $("baudSelect"),
   deviceName: $("deviceName"),
   linkStatus: $("linkStatus"),
+  protoStatus: $("protoStatus"),
+  statusHint: $("statusHint"),
   mtuValue: $("mtuValue"),
   fileInput: $("fileInput"),
   dropZone: $("dropZone"),
@@ -67,6 +70,8 @@ let maxFileSize = 0;
 let selectedFile = null;
 let transferring = false;
 let abortRequested = false;
+/** Transport up (SPP/sim) but BleFiles HELLO succeeded */
+let protocolReady = false;
 
 /** @type {((msg: object) => void) | null} */
 let pendingResolver = null;
@@ -109,6 +114,24 @@ function setLink(state, text) {
   ui.linkStatus.textContent = text;
 }
 
+function setProto(state, text) {
+  if (!ui.protoStatus) return;
+  ui.protoStatus.dataset.state = state;
+  ui.protoStatus.textContent = text;
+}
+
+function setHint(text, kind = "info") {
+  if (!ui.statusHint) return;
+  if (!text) {
+    ui.statusHint.hidden = true;
+    ui.statusHint.textContent = "";
+    return;
+  }
+  ui.statusHint.hidden = false;
+  ui.statusHint.dataset.kind = kind;
+  ui.statusHint.textContent = text;
+}
+
 function setProgress(doneBytes, totalBytes, detail = "") {
   const pct =
     totalBytes <= 0 ? 0 : Math.min(100, Math.floor((100 * doneBytes) / totalBytes));
@@ -132,7 +155,8 @@ function refreshActions() {
   ui.sppBtn.disabled = !serialOk || linked || transferring;
   ui.simBtn.disabled = linked || transferring;
   ui.disconnectBtn.disabled = !mode;
-  ui.sendBtn.disabled = !(linked && selectedFile && !transferring);
+  ui.helloBtn.disabled = !linked || transferring;
+  ui.sendBtn.disabled = !(linked && protocolReady && selectedFile && !transferring);
   ui.abortBtn.disabled = !transferring;
   ui.fileInput.disabled = transferring;
   if (ui.baudSelect) ui.baudSelect.disabled = linked || transferring;
@@ -259,6 +283,7 @@ async function writeDataPieces(bytes) {
 }
 
 async function handshake() {
+  setProto("connecting", "проверка…");
   const helloP = waitAck(Msg.HELLO_ACK);
   await writeControl(buildHello());
   const hello = await helloP;
@@ -271,8 +296,25 @@ async function handshake() {
   mtuPayload = Math.max(20, hello.mtuPayload || 180);
   maxFileSize = hello.maxFileSize || 0;
   ui.mtuValue.textContent = String(mtuPayload);
+  protocolReady = true;
+  setProto("ready", "готов");
+  setHint(
+    `Транспорт и протокол OK. Можно выбирать файл и жать «Отправить» (mtu ${mtuPayload}).`,
+    "ok"
+  );
   log(
-    `HELLO_ACK: mtu_payload=${mtuPayload}, max_file=${maxFileSize || "∞"}, ver=${hello.protocolVersion}`
+    `Протокол OK: HELLO_ACK mtu_payload=${mtuPayload}, max_file=${maxFileSize || "∞"}, ver=${hello.protocolVersion}`,
+    "ok"
+  );
+}
+
+function markProtocolMissing(reason) {
+  protocolReady = false;
+  setProto("missing", "нет ответа");
+  ui.mtuValue.textContent = "—";
+  setHint(
+    `SPP (Bluetooth serial) уже открыт — это нормально. Протокол BleFiles пока не отвечает: ${reason} Залейте firmware/BleFilesSPP на STM32 или жмите «Проверить протокол» после прошивки. Симулятор — для проверки без железа.`,
+    "warn"
   );
 }
 
@@ -401,15 +443,18 @@ async function serialReadLoop(port) {
     }
   }
   if (mode === "serial" && serialPort === port) {
-    log("SPP поток закрыт", "warn");
+    log("Транспорт SPP закрыт (порт/Bluetooth)", "warn");
     clearPendingDisconnect();
     if (transferring) abortRequested = true;
     serialPort = null;
     mode = null;
     streamParser = null;
+    protocolReady = false;
     ui.deviceName.textContent = "—";
     ui.mtuValue.textContent = "—";
-    setLink("idle", "нет связи");
+    setLink("idle", "нет");
+    setProto("idle", "нет");
+    setHint("");
     refreshActions();
   }
 }
@@ -451,7 +496,10 @@ async function connectSerial() {
   }
 
   streamParser = makeStreamParser();
+  protocolReady = false;
   setLink("connecting", "открытие…");
+  setProto("idle", "ожидание");
+  setHint("Открываю Web Serial / SPP…");
   ui.deviceName.textContent = "…";
 
   try {
@@ -460,27 +508,36 @@ async function connectSerial() {
     mode = "serial";
     const label = formatPortLabel(port, baud);
     ui.deviceName.textContent = label;
-    setLink("connected", "SPP");
-    log(`Порт открыт (${label})`);
+    setLink("spp", "открыт");
+    log(`Транспорт SPP OK — порт открыт (${label})`, "ok");
+    setHint(
+      "Транспорт SPP открыт. Дальше проверка протокола BleFiles (HELLO)…",
+      "ok"
+    );
     serialReadLoop(port).catch(() => {});
-    // дать BT/UART стабилизироваться
     await new Promise((r) => setTimeout(r, 200));
-    await handshake();
-  } catch (err) {
-    const msg = String(err?.message || err);
-    if (/таймаут|0x81/i.test(msg)) {
-      log(
-        `Нет HELLO_ACK: проверьте baud (${baud}), что на STM32 крутится BleFilesSPP, и что HC-05 в режиме связи (не AT). ОС «подключён» ≠ протокол отвечает.`,
-        "error"
+    try {
+      await handshake();
+    } catch (protoErr) {
+      const msg = String(protoErr?.message || protoErr);
+      log(`Транспорт SPP работает, протокол пока молчит: ${msg}`, "warn");
+      markProtocolMissing(
+        msg.includes("Таймаут") || msg.includes("0x81")
+          ? `нет HELLO_ACK на baud ${baud}. `
+          : `${msg}. `
       );
-    } else {
-      log(`Ошибка Serial: ${msg}`, "error");
+      // порт оставляем открытым — SPP уже ок
     }
+  } catch (err) {
+    log(`Не удалось открыть SPP: ${err.message}`, "error");
     await forceClosePort(port);
     serialPort = null;
     mode = null;
     streamParser = null;
-    setLink("idle", "нет связи");
+    protocolReady = false;
+    setLink("idle", "нет");
+    setProto("idle", "нет");
+    setHint("SPP не открылся. Выберите порт ещё раз или проверьте сопряжение Bluetooth.", "warn");
     ui.deviceName.textContent = "—";
     ui.mtuValue.textContent = "—";
     refreshActions();
@@ -504,13 +561,15 @@ function connectSim() {
 
   ws.addEventListener("open", async () => {
     try {
-      setLink("connected", "симулятор");
-      log("Симулятор SPP/stream на связи");
+      setLink("spp", "симулятор");
+      log("Транспорт симулятора OK", "ok");
+      setHint("Симулятор на связи — проверяю протокол…", "ok");
       await handshake();
       refreshActions();
     } catch (err) {
-      log(`Handshake: ${err.message}`, "error");
-      await disconnect();
+      log(`Симулятор открыт, протокол: ${err.message}`, "warn");
+      markProtocolMissing(`${err.message}. `);
+      refreshActions();
     }
   });
 
@@ -521,11 +580,14 @@ function connectSim() {
   ws.addEventListener("close", () => {
     if (simWs !== ws) return;
     log("Симулятор отключён", "warn");
-    setLink("idle", "нет связи");
+    setLink("idle", "нет");
+    setProto("idle", "нет");
+    setHint("");
     clearPendingDisconnect();
     if (transferring) abortRequested = true;
     simWs = null;
     streamParser = null;
+    protocolReady = false;
     mode = null;
     ui.deviceName.textContent = "—";
     ui.mtuValue.textContent = "—";
@@ -566,11 +628,30 @@ async function disconnect() {
     serialPort = null;
     serialReader = null;
     serialReading = false;
+    protocolReady = false;
     ui.deviceName.textContent = "—";
     ui.mtuValue.textContent = "—";
-    setLink("idle", "нет связи");
+    setLink("idle", "нет");
+    setProto("idle", "нет");
+    setHint("");
     refreshActions();
   }
+}
+
+async function retryHello() {
+  if (!isConnected() || transferring) return;
+  try {
+    log("Повторная проверка протокола (HELLO)…");
+    await handshake();
+  } catch (err) {
+    log(`Протокол всё ещё не отвечает: ${err.message}`, "warn");
+    markProtocolMissing(
+      err.message.includes("Таймаут")
+        ? "нет HELLO_ACK — прошивка BleFilesSPP / baud. "
+        : `${err.message}. `
+    );
+  }
+  refreshActions();
 }
 
 function showFile(file) {
@@ -584,7 +665,7 @@ function showFile(file) {
 }
 
 async function sendFile() {
-  if (!selectedFile || !isConnected() || transferring) return;
+  if (!selectedFile || !isConnected() || !protocolReady || transferring) return;
 
   if (maxFileSize > 0 && selectedFile.size > maxFileSize) {
     log(`Файл больше лимита устройства (${maxFileSize} байт)`, "error");
@@ -712,6 +793,7 @@ async function abortTransfer() {
 ui.sppBtn.addEventListener("click", () => connectSerial().catch((e) => log(e.message, "error")));
 ui.simBtn.addEventListener("click", () => connectSim());
 ui.disconnectBtn.addEventListener("click", () => disconnect());
+ui.helloBtn.addEventListener("click", () => retryHello().catch((e) => log(e.message, "error")));
 ui.sendBtn.addEventListener("click", () => sendFile());
 ui.abortBtn.addEventListener("click", () => abortTransfer());
 ui.clearLog.addEventListener("click", () => {
@@ -766,5 +848,7 @@ if ("serviceWorker" in navigator) {
 
 checkSupport();
 setProgress(0, 0);
-setLink("idle", "нет связи");
+setLink("idle", "нет");
+setProto("idle", "нет");
+setHint("");
 refreshActions();
