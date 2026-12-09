@@ -1,6 +1,18 @@
-# Android-клиент для BleFiles over SPP
+# Android / Classic SPP
 
-Web-страница **не** подключится к HC-05/SPP. Нужен native RFCOMM.
+## Предпочтительно: Web Serial в Chrome
+
+С **Chrome ~138+** на Android Classic SPP доступен через `navigator.serial`  
+(то же, что кнопка **Подключить SPP** на сайте):
+
+1. Спарьте HC-05/модуль в настройках Bluetooth Android.
+2. Откройте PWA по HTTPS.
+3. «Подключить SPP» → выберите устройство (фильтр UUID `0x1101`).
+4. Baud должен совпасть с UART STM32 (часто 9600 или 115200).
+
+Native RFCOMM нужен только если Web Serial недоступен (старый Chrome / не Chrome).
+
+## Native RFCOMM (запасной путь)
 
 Минимальный путь:
 

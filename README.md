@@ -7,8 +7,9 @@
 - Проверка без железа: PWA-симулятор + Python emulator (тот же framing)
 - Android Classic: [android/SppSenderNotes.md](./android/SppSenderNotes.md)
 
-> **Web Bluetooth ≠ Classic SPP.** Страница на GitHub Pages не подключится к HC-05.  
-> Она нужна для отладки протокола через симулятор; на устройстве — STM32 lib + native SPP-клиент.
+> Classic SPP в браузере — через **Web Serial** (не Web Bluetooth): спарьте HC-05 с ОС,  
+> затем на сайте «Подключить SPP». Chrome desktop 117+, Android ~138+.  
+> «Симулятор» — проверка без железа.
 
 ## STM32
 

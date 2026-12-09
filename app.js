@@ -1,5 +1,4 @@
 import {
-  UUIDs,
   Msg,
   Stream,
   DEFAULT_CHUNK_SIZE,
@@ -24,11 +23,15 @@ import {
 
 const $ = (id) => document.getElementById(id);
 
+/** Classic SPP UUID (0x1101) for Web Serial filters */
+const SPP_SERVICE_CLASS = 0x1101;
+
 const ui = {
   support: $("supportBanner"),
-  connectBtn: $("connectBtn"),
+  sppBtn: $("sppBtn"),
   simBtn: $("simBtn"),
   disconnectBtn: $("disconnectBtn"),
+  baudSelect: $("baudSelect"),
   deviceName: $("deviceName"),
   linkStatus: $("linkStatus"),
   mtuValue: $("mtuValue"),
@@ -45,18 +48,18 @@ const ui = {
   installBtn: $("installBtn"),
 };
 
-/** @type {"ble" | "sim" | null} */
+/** @type {"serial" | "sim" | null} */
 let mode = null;
-/** @type {BluetoothDevice | null} */
-let device = null;
-/** @type {BluetoothRemoteGATTCharacteristic | null} */
-let controlChar = null;
-/** @type {BluetoothRemoteGATTCharacteristic | null} */
-let dataChar = null;
+/** @type {SerialPort | null} */
+let serialPort = null;
+/** @type {ReadableStreamDefaultReader | null} */
+let serialReader = null;
+/** @type {boolean} */
+let serialReading = false;
 /** @type {WebSocket | null} */
 let simWs = null;
 /** @type {FrameParser | null} */
-let simParser = null;
+let streamParser = null;
 
 let mtuPayload = 180;
 let maxFileSize = 0;
@@ -75,9 +78,15 @@ let pendingExpectType = null;
 let deferredInstall = null;
 
 function isConnected() {
-  if (mode === "ble") return !!device?.gatt?.connected;
+  if (mode === "serial") return !!serialPort?.readable && !!serialPort?.writable;
   if (mode === "sim") return !!simWs && simWs.readyState === WebSocket.OPEN;
   return false;
+}
+
+function baudRate() {
+  const q = Number(new URLSearchParams(location.search).get("baud"));
+  if (q > 0) return q;
+  return Number(ui.baudSelect?.value) || 115200;
 }
 
 function simUrl() {
@@ -118,23 +127,30 @@ function clearPendingAck() {
 }
 
 function refreshActions() {
-  const bleOk = "bluetooth" in navigator;
+  const serialOk = "serial" in navigator;
   const linked = isConnected();
-  ui.connectBtn.disabled = !bleOk || linked || transferring;
+  ui.sppBtn.disabled = !serialOk || linked || transferring;
   ui.simBtn.disabled = linked || transferring;
   ui.disconnectBtn.disabled = !mode;
   ui.sendBtn.disabled = !(linked && selectedFile && !transferring);
   ui.abortBtn.disabled = !transferring;
   ui.fileInput.disabled = transferring;
+  if (ui.baudSelect) ui.baudSelect.disabled = linked || transferring;
 }
 
 function checkSupport() {
-  const ble = "bluetooth" in navigator;
+  const serialOk = "serial" in navigator;
   const secure = window.isSecureContext;
-  // Classic SPP недоступен в браузере — симулятор всегда основной путь проверки.
-  ui.support.hidden = false;
-  ui.support.textContent =
-    "Цель: STM32 + Bluetooth Classic SPP. Браузер SPP не умеет — жмите «Симулятор» (python emulator/dev_server.py). На телефоне нужен native RFCOMM-клиент.";
+  if (!serialOk || !secure) {
+    ui.support.hidden = false;
+    ui.support.textContent = !secure
+      ? "Нужен HTTPS (GitHub Pages) или localhost."
+      : "Web Serial нет в этом браузере. Нужен Chrome (desktop 117+ / Android 138+). Можно «Симулятор».";
+  } else {
+    ui.support.hidden = false;
+    ui.support.textContent =
+      "Classic SPP: сначала спарьте модуль в настройках Bluetooth ОС, затем «Подключить SPP» (Web Serial). Скорость UART должна совпадать с STM32/HC-05.";
+  }
   refreshActions();
 }
 
@@ -199,11 +215,6 @@ function handleControlPayload(buf) {
   }
 }
 
-function onControlNotify(event) {
-  const value = event.target.value;
-  handleControlPayload(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
-}
-
 function clearPendingDisconnect() {
   if (!pendingResolver) return;
   const r = pendingResolver;
@@ -211,13 +222,28 @@ function clearPendingDisconnect() {
   r({ type: -1, error: "disconnected" });
 }
 
-async function writeControl(bytes) {
+async function writeFrame(channel, payload) {
+  const frame = encodeFrame(channel, payload);
   if (mode === "sim") {
     if (!simWs || simWs.readyState !== WebSocket.OPEN) throw new Error("симулятор не подключён");
-    simWs.send(encodeFrame(Stream.CHAN_CTRL, bytes));
+    simWs.send(frame);
     return;
   }
-  await controlChar.writeValueWithResponse(bytes);
+  if (mode === "serial") {
+    if (!serialPort?.writable) throw new Error("SPP порт не открыт");
+    const writer = serialPort.writable.getWriter();
+    try {
+      await writer.write(frame);
+    } finally {
+      writer.releaseLock();
+    }
+    return;
+  }
+  throw new Error("нет соединения");
+}
+
+async function writeControl(bytes) {
+  await writeFrame(Stream.CHAN_CTRL, bytes);
 }
 
 async function writeDataPieces(bytes) {
@@ -226,14 +252,8 @@ async function writeDataPieces(bytes) {
     if (abortRequested) throw new Error("Отменено");
     const end = Math.min(offset + mtuPayload, bytes.length);
     const slice = bytes.subarray(offset, end);
-    if (mode === "sim") {
-      simWs.send(encodeFrame(Stream.CHAN_DATA, slice));
-      await new Promise((r) => setTimeout(r, 0));
-    } else if (dataChar.properties.writeWithoutResponse) {
-      await dataChar.writeValueWithoutResponse(slice);
-    } else {
-      await dataChar.writeValueWithResponse(slice);
-    }
+    await writeFrame(Stream.CHAN_DATA, slice);
+    if (mode === "sim") await new Promise((r) => setTimeout(r, 0));
     offset = end;
   }
 }
@@ -256,63 +276,102 @@ async function handshake() {
   );
 }
 
-async function connectBle() {
-  try {
-    log("Запрос устройства…");
+function makeStreamParser() {
+  return new FrameParser((channel, payload) => {
+    if (channel === Stream.CHAN_CTRL) handleControlPayload(payload);
+  });
+}
+
+async function serialReadLoop(port) {
+  serialReading = true;
+  while (serialReading && port.readable) {
+    const reader = port.readable.getReader();
+    serialReader = reader;
     try {
-      device = await navigator.bluetooth.requestDevice({
-        filters: [{ services: [UUIDs.service] }],
-        optionalServices: [UUIDs.service],
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value?.length) streamParser?.feed(value);
+      }
+    } catch (err) {
+      if (serialReading) log(`SPP read: ${err.message}`, "warn");
+      break;
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch (_) {
+        /* ignore */
+      }
+      serialReader = null;
+    }
+  }
+  if (mode === "serial") {
+    log("SPP поток закрыт", "warn");
+    clearPendingDisconnect();
+    if (transferring) abortRequested = true;
+    serialPort = null;
+    mode = null;
+    streamParser = null;
+    ui.deviceName.textContent = "—";
+    ui.mtuValue.textContent = "—";
+    setLink("idle", "нет связи");
+    refreshActions();
+  }
+}
+
+async function connectSerial() {
+  if (!("serial" in navigator)) {
+    log("Web Serial недоступен", "error");
+    return;
+  }
+  if (isConnected() || transferring) return;
+
+  const baud = baudRate();
+  let port;
+  try {
+    log("Запрос SPP / serial-порта…");
+    try {
+      port = await navigator.serial.requestPort({
+        filters: [{ bluetoothServiceClassId: SPP_SERVICE_CLASS }],
       });
     } catch (err) {
       if (err.name !== "NotFoundError") throw err;
-      log("По service UUID не найдено — выбор из всех устройств", "warn");
-      device = await navigator.bluetooth.requestDevice({
-        acceptAllDevices: true,
-        optionalServices: [UUIDs.service],
-      });
+      log("SPP-фильтр пуст — показываю все serial-порты", "warn");
+      port = await navigator.serial.requestPort();
     }
   } catch (err) {
     if (err.name === "NotAllowedError") {
       log("Подключение отменено", "warn");
       return;
     }
-    log(`requestDevice: ${err.message}`, "error");
+    log(`requestPort: ${err.message}`, "error");
     return;
   }
 
-  mode = "ble";
-  ui.deviceName.textContent = device.name || "(без имени)";
-  device.addEventListener("gattserverdisconnected", onBleDisconnected);
+  mode = "serial";
+  serialPort = port;
+  streamParser = makeStreamParser();
+  setLink("connecting", "открытие…");
 
   try {
-    setLink("connecting", "подключение…");
-    const server = await device.gatt.connect();
-    const service = await server.getPrimaryService(UUIDs.service);
-    controlChar = await service.getCharacteristic(UUIDs.control);
-    dataChar = await service.getCharacteristic(UUIDs.data);
-    await controlChar.startNotifications();
-    controlChar.addEventListener("characteristicvaluechanged", onControlNotify);
-    setLink("connected", "на связи");
-    log(`Подключено: ${device.name || device.id}`);
+    await port.open({ baudRate: baud, bufferSize: 8192 });
+    const info = port.getInfo?.() || {};
+    const label =
+      info.bluetoothServiceClassId != null
+        ? `SPP 0x${Number(info.bluetoothServiceClassId).toString(16)}`
+        : info.usbVendorId != null
+          ? `USB ${info.usbVendorId}:${info.usbProductId ?? "?"}`
+          : "serial";
+    ui.deviceName.textContent = `${label} @ ${baud}`;
+    setLink("connected", "SPP");
+    log(`Порт открыт (${label}, ${baud} baud)`);
+    serialReadLoop(port).catch(() => {});
     await handshake();
   } catch (err) {
-    log(`Ошибка GATT: ${err.message}`, "error");
+    log(`Ошибка Serial: ${err.message}`, "error");
     await disconnect();
     return;
   }
-  refreshActions();
-}
-
-function onBleDisconnected() {
-  log("GATT отключён", "warn");
-  setLink("idle", "нет связи");
-  controlChar = null;
-  dataChar = null;
-  clearPendingDisconnect();
-  if (transferring) abortRequested = true;
-  mode = null;
-  device = null;
   refreshActions();
 }
 
@@ -327,9 +386,7 @@ function connectSim() {
   const ws = new WebSocket(url);
   ws.binaryType = "arraybuffer";
   simWs = ws;
-  simParser = new FrameParser((channel, payload) => {
-    if (channel === Stream.CHAN_CTRL) handleControlPayload(payload);
-  });
+  streamParser = makeStreamParser();
 
   ws.addEventListener("open", async () => {
     try {
@@ -344,7 +401,7 @@ function connectSim() {
   });
 
   ws.addEventListener("message", (ev) => {
-    simParser?.feed(new Uint8Array(ev.data));
+    streamParser?.feed(new Uint8Array(ev.data));
   });
 
   ws.addEventListener("close", () => {
@@ -354,7 +411,7 @@ function connectSim() {
     clearPendingDisconnect();
     if (transferring) abortRequested = true;
     simWs = null;
-    simParser = null;
+    streamParser = null;
     mode = null;
     ui.deviceName.textContent = "—";
     ui.mtuValue.textContent = "—";
@@ -378,19 +435,33 @@ async function disconnect() {
         /* ignore */
       }
     }
-    if (mode === "ble" && device?.gatt?.connected) device.gatt.disconnect();
     if (mode === "sim" && simWs) {
       const ws = simWs;
       simWs = null;
       ws.close();
     }
+    if (mode === "serial" && serialPort) {
+      serialReading = false;
+      try {
+        await serialReader?.cancel();
+      } catch (_) {
+        /* ignore */
+      }
+      try {
+        await serialPort.close();
+      } catch (_) {
+        /* ignore */
+      }
+      serialPort = null;
+      serialReader = null;
+    }
   } finally {
     mode = null;
-    device = null;
-    controlChar = null;
-    dataChar = null;
     simWs = null;
-    simParser = null;
+    streamParser = null;
+    serialPort = null;
+    serialReader = null;
+    serialReading = false;
     ui.deviceName.textContent = "—";
     ui.mtuValue.textContent = "—";
     setLink("idle", "нет связи");
@@ -534,7 +605,7 @@ async function abortTransfer() {
   }
 }
 
-ui.connectBtn.addEventListener("click", () => connectBle().catch((e) => log(e.message, "error")));
+ui.sppBtn.addEventListener("click", () => connectSerial().catch((e) => log(e.message, "error")));
 ui.simBtn.addEventListener("click", () => connectSim());
 ui.disconnectBtn.addEventListener("click", () => disconnect());
 ui.sendBtn.addEventListener("click", () => sendFile());

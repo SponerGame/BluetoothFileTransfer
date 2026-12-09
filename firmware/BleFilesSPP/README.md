@@ -45,8 +45,8 @@ cfg.max_payload = 512;
 BleFilesSpp_Init(&spp, &cfg);
 ```
 
-## Важно про телефон / PWA
+## Телефон / PWA
 
-**Web Bluetooth не умеет Bluetooth Classic / SPP.**  
-Браузерный клиент в этом репозитории ходит в **симулятор** (тот же framing) для проверки протокола.  
-На реальном телефоне нужен клиент с `BluetoothSocket` (RFCOMM/SPP) — см. `android/SppSenderNotes.md`.
+Classic SPP в Chrome — через **Web Serial** (`Подключить SPP` на сайте), не через Web Bluetooth.  
+Спарьте модуль с ОС, baud = UART STM32. Android: Chrome ~138+.  
+Симулятор — без железа. Native RFCOMM — запасной вариант, см. `android/SppSenderNotes.md`.

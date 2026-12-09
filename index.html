@@ -31,14 +31,22 @@
       <section class="hero">
         <h1>Файл на STM32 по SPP</h1>
         <p class="lede">
-          Протокол с прогрессом и SHA-256. Реальный путь — Bluetooth Classic SPP.
-          В браузере Classic недоступен: жмите «Симулятор» для проверки.
+          Bluetooth Classic SPP через Web Serial: спарьте HC-05 с телефоном, затем подключитесь здесь.
         </p>
         <div class="hero-actions">
-          <button type="button" id="simBtn" class="primary">Симулятор</button>
-          <button type="button" id="connectBtn" class="ghost" title="Только BLE GATT, не Classic SPP">BLE (опц.)</button>
+          <button type="button" id="sppBtn" class="primary">Подключить SPP</button>
+          <button type="button" id="simBtn" class="ghost">Симулятор</button>
           <button type="button" id="disconnectBtn" class="ghost" disabled>Отключить</button>
         </div>
+        <label class="baud-row">
+          <span>скорость UART</span>
+          <select id="baudSelect" aria-label="Скорость UART">
+            <option value="9600">9600</option>
+            <option value="38400">38400</option>
+            <option value="115200" selected>115200</option>
+            <option value="230400">230400</option>
+          </select>
+        </label>
       </section>
 
       <p id="supportBanner" class="banner" hidden></p>
@@ -96,8 +104,8 @@
           <a href="./PROTOCOL.md">PROTOCOL.md</a>
           · STM32:
           <code>firmware/BleFilesSPP</code>
-          · тест UI:
-          <code>python emulator/dev_server.py</code>
+          · Chrome: Web Serial over Classic (Android 138+) · симулятор:
+          <code>emulator/dev_server.py</code>
         </p>
       </section>
     </main>

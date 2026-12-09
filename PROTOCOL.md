@@ -9,9 +9,10 @@
 - хэш: **SHA-256** (32 байта)
 - кодировка имён: **UTF-8**
 
-> Web Bluetooth / браузер **не поддерживают** Classic SPP.  
-> Страница в репозитории проверяет протокол через WebSocket-симулятор с тем же framing.  
-> На телефоне нужен native RFCOMM-клиент (см. `android/SppSenderNotes.md`).
+> **Web Bluetooth** Classic SPP не умеет.  
+> **Web Serial API** — умеет: после сопряжения модуля с ОС Chrome видит RFCOMM/SPP  
+> (`navigator.serial.requestPort`, desktop 117+, Android ~138+).  
+> Симулятор (WebSocket) — для отладки без железа.
 
 ---
 
