@@ -45,7 +45,31 @@ uv run python emulator/dev_server.py
 | `protocol.js` | сборка/разбор пакетов v1 |
 | `sw.js` / `manifest.webmanifest` | PWA offline shell |
 | `PROTOCOL.md` | спецификация для прошивки |
-| `firmware/esp32_blefiles_skeleton.ino` | каркас Arduino-BLE на ESP32 |
+| `firmware/BleFiles/` | Arduino-библиотека приёмника для ESP32 |
+
+## ESP32 (Arduino)
+
+```text
+firmware/BleFiles/          ← скопировать в Arduino/libraries/BleFiles
+  examples/ReceiveToLittleFS
+  examples/ReceiveToSD
+```
+
+```cpp
+#include <LittleFS.h>
+#include <BleFiles.h>
+
+BleFilesReceiver bleFiles;
+
+void setup() {
+  LittleFS.begin(true);
+  bleFiles.setFileSystem(LittleFS);
+  bleFiles.onComplete([](const char *n, const char *p) {
+    Serial.printf("got %s\n", n);
+  });
+  bleFiles.begin("BleFiles-ESP");
+}
+```
 
 ## UUID (кратко)
 
