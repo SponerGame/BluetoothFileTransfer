@@ -282,6 +282,7 @@ button:disabled {
 
 .drop {
   position: relative;
+  display: block;
   padding: 1.5rem 1.1rem;
   border: 1px dashed rgba(94, 200, 255, 0.35);
   background:
@@ -300,12 +301,19 @@ button:disabled {
 
 .drop input[type="file"] {
   position: absolute;
-  inset: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
   opacity: 0;
-  cursor: pointer;
 }
 
 .drop-title {
+  display: block;
   margin: 0;
   font-family: var(--font-display);
   font-weight: 700;
@@ -313,6 +321,7 @@ button:disabled {
 }
 
 .drop-hint {
+  display: block;
   margin: 0.25rem 0 0;
   color: var(--muted);
   font-size: 0.78rem;

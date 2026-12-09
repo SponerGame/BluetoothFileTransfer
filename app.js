@@ -99,12 +99,20 @@ function setLink(state, text) {
 }
 
 function setProgress(doneBytes, totalBytes, detail = "") {
-  const pct = totalBytes === 0 ? 100 : Math.min(100, Math.floor((100 * doneBytes) / totalBytes));
+  const pct =
+    totalBytes <= 0 ? 0 : Math.min(100, Math.floor((100 * doneBytes) / totalBytes));
   ui.progressFill.style.width = `${pct}%`;
   ui.progressLabel.textContent = `${pct}%`;
   const mb = (n) => (n / (1024 * 1024)).toFixed(n >= 1024 * 1024 ? 2 : 3);
   ui.progressDetail.textContent =
     detail || (totalBytes ? `${mb(doneBytes)} / ${mb(totalBytes)} МБ` : "—");
+}
+
+function clearPendingAck() {
+  if (pendingTimer != null) clearTimeout(pendingTimer);
+  pendingTimer = null;
+  pendingResolver = null;
+  pendingExpectType = null;
 }
 
 function refreshActions() {
@@ -197,14 +205,10 @@ function onControlNotify(event) {
 }
 
 function clearPendingDisconnect() {
-  if (pendingResolver) {
-    const r = pendingResolver;
-    pendingResolver = null;
-    clearTimeout(pendingTimer);
-    pendingTimer = null;
-    pendingExpectType = null;
-    r({ type: -1, error: "disconnected" });
-  }
+  if (!pendingResolver) return;
+  const r = pendingResolver;
+  clearPendingAck();
+  r({ type: -1, error: "disconnected" });
 }
 
 async function writeControl(bytes) {
@@ -404,6 +408,7 @@ function showFile(file) {
   ui.fileMeta.hidden = false;
   ui.fileMeta.innerHTML = `<strong>${sanitizeFileName(file.name)}</strong><span>${sizeKb} · ${file.type || "binary"}</span>`;
   ui.dropZone.classList.add("has-file");
+  if (!transferring) setProgress(0, file.size, "готов к отправке");
   refreshActions();
 }
 
@@ -518,6 +523,7 @@ async function sendFile() {
   } finally {
     transferring = false;
     abortRequested = false;
+    clearPendingAck();
     refreshActions();
   }
 }
@@ -543,7 +549,10 @@ ui.clearLog.addEventListener("click", () => {
 
 ui.fileInput.addEventListener("change", () => {
   const f = ui.fileInput.files?.[0];
+  // Сбрасываем value, иначе повторный выбор (в т.ч. другого файла) на Android
+  // иногда не шлёт change / ломает следующий диалог.
   if (f) showFile(f);
+  ui.fileInput.value = "";
 });
 
 ["dragenter", "dragover"].forEach((ev) => {
@@ -561,10 +570,6 @@ ui.fileInput.addEventListener("change", () => {
 ui.dropZone.addEventListener("drop", (e) => {
   const f = e.dataTransfer?.files?.[0];
   if (f) showFile(f);
-});
-ui.dropZone.addEventListener("click", (e) => {
-  if (e.target === ui.fileInput) return;
-  ui.fileInput.click();
 });
 
 window.addEventListener("beforeinstallprompt", (e) => {
