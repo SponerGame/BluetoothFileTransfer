@@ -282,6 +282,101 @@ function makeStreamParser() {
   });
 }
 
+function formatPortLabel(port, baud) {
+  const info = port.getInfo?.() || {};
+  const bt = info.bluetoothServiceClassId;
+  if (bt != null && bt !== "") {
+    if (typeof bt === "number") return `SPP 0x${bt.toString(16)} @ ${baud}`;
+    const s = String(bt);
+    if (/1101/i.test(s)) return `SPP @ ${baud}`;
+    return `BT ${s.slice(0, 8)}… @ ${baud}`;
+  }
+  if (info.usbVendorId != null) {
+    return `USB ${info.usbVendorId}:${info.usbProductId ?? "?"} @ ${baud}`;
+  }
+  return `serial @ ${baud}`;
+}
+
+/** Release locks and close — safe if already closed / open by another tab session. */
+async function forceClosePort(port) {
+  if (!port) return;
+  serialReading = false;
+  try {
+    if (serialReader) {
+      try {
+        await serialReader.cancel();
+      } catch (_) {
+        /* ignore */
+      }
+      try {
+        serialReader.releaseLock();
+      } catch (_) {
+        /* ignore */
+      }
+      serialReader = null;
+    }
+  } catch (_) {
+    /* ignore */
+  }
+  try {
+    if (port.readable?.locked) {
+      try {
+        const r = port.readable.getReader();
+        try {
+          await r.cancel();
+        } finally {
+          r.releaseLock();
+        }
+      } catch (_) {
+        /* ignore */
+      }
+    }
+  } catch (_) {
+    /* ignore */
+  }
+  try {
+    if (port.writable?.locked) {
+      try {
+        const w = port.writable.getWriter();
+        try {
+          await w.abort();
+        } catch (_) {
+          try {
+            w.releaseLock();
+          } catch (_) {
+            /* ignore */
+          }
+        }
+      } catch (_) {
+        /* ignore */
+      }
+    }
+  } catch (_) {
+    /* ignore */
+  }
+  try {
+    await port.close();
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+async function openPortWithRetry(port, baud) {
+  try {
+    await port.open({ baudRate: baud, bufferSize: 8192 });
+  } catch (err) {
+    const msg = String(err?.message || err);
+    if (err?.name === "InvalidStateError" || /already open/i.test(msg)) {
+      log("Порт уже открыт — закрываю и открываю снова…", "warn");
+      await forceClosePort(port);
+      await new Promise((r) => setTimeout(r, 150));
+      await port.open({ baudRate: baud, bufferSize: 8192 });
+      return;
+    }
+    throw err;
+  }
+}
+
 async function serialReadLoop(port) {
   serialReading = true;
   while (serialReading && port.readable) {
@@ -302,10 +397,10 @@ async function serialReadLoop(port) {
       } catch (_) {
         /* ignore */
       }
-      serialReader = null;
+      if (serialReader === reader) serialReader = null;
     }
   }
-  if (mode === "serial") {
+  if (mode === "serial" && serialPort === port) {
     log("SPP поток закрыт", "warn");
     clearPendingDisconnect();
     if (transferring) abortRequested = true;
@@ -324,12 +419,19 @@ async function connectSerial() {
     log("Web Serial недоступен", "error");
     return;
   }
-  if (isConnected() || transferring) return;
+  if (transferring) return;
+
+  // Drop previous half-open session before picking a port again
+  if (serialPort) {
+    await forceClosePort(serialPort);
+    serialPort = null;
+    mode = null;
+  }
 
   const baud = baudRate();
   let port;
   try {
-    log("Запрос SPP / serial-порта…");
+    log(`Запрос SPP / serial-порта (baud ${baud})…`);
     try {
       port = await navigator.serial.requestPort({
         filters: [{ bluetoothServiceClassId: SPP_SERVICE_CLASS }],
@@ -348,28 +450,40 @@ async function connectSerial() {
     return;
   }
 
-  mode = "serial";
-  serialPort = port;
   streamParser = makeStreamParser();
   setLink("connecting", "открытие…");
+  ui.deviceName.textContent = "…";
 
   try {
-    await port.open({ baudRate: baud, bufferSize: 8192 });
-    const info = port.getInfo?.() || {};
-    const label =
-      info.bluetoothServiceClassId != null
-        ? `SPP 0x${Number(info.bluetoothServiceClassId).toString(16)}`
-        : info.usbVendorId != null
-          ? `USB ${info.usbVendorId}:${info.usbProductId ?? "?"}`
-          : "serial";
-    ui.deviceName.textContent = `${label} @ ${baud}`;
+    await openPortWithRetry(port, baud);
+    serialPort = port;
+    mode = "serial";
+    const label = formatPortLabel(port, baud);
+    ui.deviceName.textContent = label;
     setLink("connected", "SPP");
-    log(`Порт открыт (${label}, ${baud} baud)`);
+    log(`Порт открыт (${label})`);
     serialReadLoop(port).catch(() => {});
+    // дать BT/UART стабилизироваться
+    await new Promise((r) => setTimeout(r, 200));
     await handshake();
   } catch (err) {
-    log(`Ошибка Serial: ${err.message}`, "error");
-    await disconnect();
+    const msg = String(err?.message || err);
+    if (/таймаут|0x81/i.test(msg)) {
+      log(
+        `Нет HELLO_ACK: проверьте baud (${baud}), что на STM32 крутится BleFilesSPP, и что HC-05 в режиме связи (не AT). ОС «подключён» ≠ протокол отвечает.`,
+        "error"
+      );
+    } else {
+      log(`Ошибка Serial: ${msg}`, "error");
+    }
+    await forceClosePort(port);
+    serialPort = null;
+    mode = null;
+    streamParser = null;
+    setLink("idle", "нет связи");
+    ui.deviceName.textContent = "—";
+    ui.mtuValue.textContent = "—";
+    refreshActions();
     return;
   }
   refreshActions();
@@ -440,20 +554,10 @@ async function disconnect() {
       simWs = null;
       ws.close();
     }
-    if (mode === "serial" && serialPort) {
-      serialReading = false;
-      try {
-        await serialReader?.cancel();
-      } catch (_) {
-        /* ignore */
-      }
-      try {
-        await serialPort.close();
-      } catch (_) {
-        /* ignore */
-      }
+    if (mode === "serial" || serialPort) {
+      const port = serialPort;
       serialPort = null;
-      serialReader = null;
+      await forceClosePort(port);
     }
   } finally {
     mode = null;
