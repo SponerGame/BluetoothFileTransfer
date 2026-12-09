@@ -1,0 +1,9 @@
+[project]
+name = "blefiles"
+version = "0.1.0"
+description = "PWA + protocol for BLE file transfer to ESP32"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "websockets>=17.4",
+]

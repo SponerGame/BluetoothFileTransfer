@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1220" />
+    <meta name="description" content="BleFiles — передача файлов на ESP32 по Bluetooth Low Energy" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icons/icon-192.png" type="image/png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Syne:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <title>BleFiles</title>
+  </head>
+  <body>
+    <div class="atmosphere" aria-hidden="true"></div>
+
+    <header class="top">
+      <p class="brand">BleFiles</p>
+      <button type="button" id="installBtn" class="ghost" hidden>Установить</button>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>Файл с телефона — на ESP32 по BLE</h1>
+        <p class="lede">
+          Выберите устройство, укажите файл и отправьте его простым протоколом с прогрессом и SHA-256.
+        </p>
+        <div class="hero-actions">
+          <button type="button" id="connectBtn" class="primary">Подключить ESP32</button>
+          <button type="button" id="simBtn" class="ghost">Симулятор</button>
+          <button type="button" id="disconnectBtn" class="ghost" disabled>Отключить</button>
+        </div>
+      </section>
+
+      <p id="supportBanner" class="banner" hidden></p>
+
+      <section class="panel" aria-label="Состояние связи">
+        <div class="stat">
+          <span class="stat-label">устройство</span>
+          <span id="deviceName" class="stat-value">—</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">связь</span>
+          <span id="linkStatus" class="stat-value pill" data-state="idle">нет связи</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">mtu payload</span>
+          <span id="mtuValue" class="stat-value mono">—</span>
+        </div>
+      </section>
+
+      <section class="transfer" aria-label="Передача">
+        <div id="dropZone" class="drop">
+          <input id="fileInput" type="file" />
+          <p class="drop-title">Выбрать файл</p>
+          <p class="drop-hint">нажмите или перетащите сюда</p>
+          <div id="fileMeta" class="file-meta" hidden></div>
+        </div>
+
+        <div class="progress-block">
+          <div class="progress-head">
+            <span id="progressLabel">0%</span>
+            <span id="progressDetail" class="mono">—</span>
+          </div>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <div class="hero-actions">
+          <button type="button" id="sendBtn" class="primary" disabled>Отправить</button>
+          <button type="button" id="abortBtn" class="ghost danger" disabled>Отменить</button>
+        </div>
+      </section>
+
+      <section class="log-panel" aria-label="Журнал">
+        <div class="log-head">
+          <h2>Журнал</h2>
+          <button type="button" id="clearLog" class="ghost tiny">Очистить</button>
+        </div>
+        <div id="log" class="log" aria-live="polite"></div>
+      </section>
+
+      <section class="foot-note">
+        <p>
+          Протокол v1 —
+          <a href="./PROTOCOL.md">PROTOCOL.md</a>
+          · BLE: Chrome на Android · локально: кнопка «Симулятор» +
+          <code>python emulator/dev_server.py</code>
+        </p>
+      </section>
+    </main>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

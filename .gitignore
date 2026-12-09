@@ -1,0 +1,13 @@
+.venv/
+.idea/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.python-version
+uv.lock
+emulator/received/*
+!emulator/received/.gitignore
+.DS_Store
+Thumbs.db
+*.log
+main.py
