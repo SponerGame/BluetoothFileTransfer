@@ -20,25 +20,29 @@ static uint32_t cfg_max_file(const BleFilesSpp *ctx) {
   return ctx->cfg.max_file_size ? ctx->cfg.max_file_size : (2u * 1024u * 1024u);
 }
 
-static int tx_raw(BleFilesSpp *ctx, const uint8_t *data, uint32_t len) {
-  if (!ctx->cfg.tx) return -1;
-  return ctx->cfg.tx(ctx->cfg.user, data, len);
-}
-
+/** Собирает полный кадр в tx_packet[] и отдаёт одним write_packet(packet, size). */
 static int send_frame(BleFilesSpp *ctx, uint8_t channel, const uint8_t *payload, uint16_t length) {
-  uint8_t hdr[5];
+  uint16_t total;
   uint8_t xorv;
-  hdr[0] = BLE_FILES_SPP_SYNC0;
-  hdr[1] = BLE_FILES_SPP_SYNC1;
-  hdr[2] = channel;
-  hdr[3] = (uint8_t)(length & 0xff);
-  hdr[4] = (uint8_t)((length >> 8) & 0xff);
-  xorv = (uint8_t)(channel ^ hdr[3] ^ hdr[4]);
-  for (uint16_t i = 0; i < length; ++i) xorv ^= payload[i];
+  uint8_t *pkt;
 
-  if (tx_raw(ctx, hdr, 5) != 0) return -1;
-  if (length && tx_raw(ctx, payload, length) != 0) return -1;
-  return tx_raw(ctx, &xorv, 1);
+  if (!ctx->cfg.write_packet) return -1;
+  if (length > BLE_FILES_SPP_MAX_FRAME) return -1;
+
+  total = (uint16_t)(5u + length + 1u);
+  pkt = ctx->tx_packet;
+  pkt[0] = BLE_FILES_SPP_SYNC0;
+  pkt[1] = BLE_FILES_SPP_SYNC1;
+  pkt[2] = channel;
+  pkt[3] = (uint8_t)(length & 0xff);
+  pkt[4] = (uint8_t)((length >> 8) & 0xff);
+  if (length) memcpy(pkt + 5, payload, length);
+
+  xorv = (uint8_t)(channel ^ pkt[3] ^ pkt[4]);
+  for (uint16_t i = 0; i < length; ++i) xorv ^= payload[i];
+  pkt[5 + length] = xorv;
+
+  return ctx->cfg.write_packet(ctx->cfg.user, pkt, total);
 }
 
 static void send_ctrl(BleFilesSpp *ctx, const uint8_t *pkt, uint16_t len) {
@@ -397,4 +401,9 @@ void BleFilesSpp_AcceptByte(BleFilesSpp *ctx, uint8_t b) {
 
 void BleFilesSpp_Accept(BleFilesSpp *ctx, const uint8_t *data, uint32_t len) {
   for (uint32_t i = 0; i < len; ++i) BleFilesSpp_AcceptByte(ctx, data[i]);
+}
+
+void BleFilesSpp_OnPacket(BleFilesSpp *ctx, uint8_t *packet, uint16_t size) {
+  if (!packet || size == 0) return;
+  BleFilesSpp_Accept(ctx, packet, size);
 }

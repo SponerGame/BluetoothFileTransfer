@@ -26,17 +26,23 @@
 | `Src/ble_files_sha256.c` | SHA-256 (без mbedTLS) |
 | `examples/stm32_spp_fatfs_glue.c` | пример UART + FatFS |
 
-## Подключение в CubeIDE
-
-1. Скопируй `Inc` / `Src` в проект (или добавь пути).
-2. Include path → `.../BleFilesSPP/Inc`
-3. В UART RX (IT/DMA) вызывай `BleFilesSpp_Accept` / `AcceptByte`
-4. Реализуй колбэки FS + `tx` как в example
+## Подключение (ваш API `uint8_t*`, `uint16_t`)
 
 ```c
+/* TX — как BtClassic_Write(packet, size) */
+static int my_write(void *user, uint8_t *packet, uint16_t size) {
+  (void)user;
+  return BtClassic_Write(packet, size); /* 0 = ok */
+}
+
+/* RX — из колбэка стека */
+void BtClassic_OnRx(uint8_t *packet, uint16_t size) {
+  BleFilesSpp_OnPacket(&spp, packet, size);
+}
+
 BleFilesSpp spp;
 BleFilesSppConfig cfg = {0};
-cfg.tx = my_uart_tx;
+cfg.write_packet = my_write;
 cfg.file_open = ...;
 cfg.file_write = ...;
 cfg.file_commit = ...;
@@ -44,6 +50,9 @@ cfg.file_abort = ...;
 cfg.max_payload = 512;
 BleFilesSpp_Init(&spp, &cfg);
 ```
+
+Библиотека сама собирает кадр BleFiles в один `packet` и один раз вызывает `write_packet`.  
+На приёме `OnPacket` кормит потоковый парсер (можно отдавать куски UART или целые буферы BT).
 
 ## Телефон / PWA
 
