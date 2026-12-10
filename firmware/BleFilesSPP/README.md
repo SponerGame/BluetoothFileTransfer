@@ -56,6 +56,6 @@ BleFilesSpp_Init(&spp, &cfg);
 
 ## Телефон / PWA
 
-Classic SPP в Chrome — через **Web Serial** (`Подключить SPP` на сайте), не через Web Bluetooth.  
+Classic SPP в Chrome — через **Web Serial** (`Подключить SPP` на сайте).  
 Спарьте модуль с ОС, baud = UART STM32. Android: Chrome ~138+.  
-Симулятор — без железа. Native RFCOMM — запасной вариант, см. `android/SppSenderNotes.md`.
+Симулятор — без железа. Native RFCOMM — см. `android/SppSenderNotes.md`.

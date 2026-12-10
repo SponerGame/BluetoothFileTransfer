@@ -1,1 +1,1 @@
-# BleFiles ESP32 protocol emulator
+# BleFiles STM32 / Classic SPP protocol emulator

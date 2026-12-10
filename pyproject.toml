@@ -1,7 +1,7 @@
 [project]
 name = "blefiles"
 version = "0.1.0"
-description = "PWA + protocol for BLE file transfer to ESP32"
+description = "PWA + protocol for Classic SPP file transfer to STM32"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [

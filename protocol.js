@@ -1,13 +1,7 @@
 /**
- * BleFiles Protocol v1 — client helpers
+ * BleFiles Protocol v1 — client helpers (Classic SPP / stream)
  * See PROTOCOL.md
  */
-
-export const UUIDs = Object.freeze({
-  service: "bf100000-1a2b-3c4d-5e6f-7a8b9c0d1e2f",
-  control: "bf100001-1a2b-3c4d-5e6f-7a8b9c0d1e2f",
-  data: "bf100002-1a2b-3c4d-5e6f-7a8b9c0d1e2f",
-});
 
 export const Msg = Object.freeze({
   HELLO: 0x01,

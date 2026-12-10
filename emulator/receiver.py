@@ -1,4 +1,4 @@
-"""BleFiles Protocol v1 — ESP32-side receiver state machine."""
+"""BleFiles Protocol v1 — MCU-side receiver state machine (SPP Control/Data)."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ NotifyFn = Callable[[bytes], None]
 
 @dataclass
 class Receiver:
-    """Emulates ESP32 GATT Control/Data write handling."""
+    """Emulates STM32 SPP Control/Data handling."""
 
     out_dir: Path
     mtu_payload: int = MTU_PAYLOAD_DEFAULT
