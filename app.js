@@ -19,7 +19,7 @@ import {
   beginAckLabel,
   chunkAckLabel,
   endAckLabel,
-} from "./protocol.js";
+} from "./protocol.js?v=12";
 
 const $ = (id) => document.getElementById(id);
 
@@ -62,7 +62,7 @@ const ui = {
 };
 
 /** Показывать в UI / журнале (менять при заметных релизах PWA) */
-const APP_BUILD = "2026.04.10-spp10";
+const APP_BUILD = "2026.04.10-spp12";
 
 /** @type {"serial" | "sim" | null} */
 let mode = null;
@@ -235,24 +235,77 @@ function checkSupport() {
   refreshActions();
 }
 
-/**
- * Windows: COM/mapped ports + filter 0x1101 обычно ок.
- * Android: нет виртуальных COM; Chrome читает SDP. Строгий filters часто даёт
- * пустой picker → NotAllowedError при отмене, и старый код не делал fallback.
- * Поэтому на Android сразу requestPort() без filters.
- */
-async function requestSerialPort() {
-  const android = isAndroidUa();
-
-  if (android) {
-    log("Android: requestPort() без filters (надёжнее для RFCOMM/SDP)", "warn");
-    const ver = chromeMajorVersion();
-    if (ver && ver < 138) {
+async function logSerialDiagnostics() {
+  const ver = chromeMajorVersion();
+  log(
+    `diag: ${platformLabel()} · Chrome ${ver || "?"} · build ${APP_BUILD} · serial=${
+      "serial" in navigator
+    }`
+  );
+  try {
+    const ports = await navigator.serial.getPorts();
+    log(`diag: ранее выданных портов getPorts() = ${ports.length}`);
+    for (let i = 0; i < ports.length; i++) {
+      const info = ports[i].getInfo?.() || {};
       log(
-        `Chrome ${ver} < 138: Serial over Bluetooth на Android может не работать — обновите Chrome`,
-        "warn"
+        `diag: #${i} bt=${info.bluetoothServiceClassId ?? "—"} usb=${info.usbVendorId ?? "—"}`
       );
     }
+  } catch (err) {
+    log(`diag: getPorts() — ${err.message}`, "warn");
+  }
+  try {
+    if (navigator.permissions?.query) {
+      const st = await navigator.permissions.query({ name: "serial" });
+      log(`diag: permissions.serial = ${st.state}`);
+    }
+  } catch (_) {
+    log("diag: permissions.serial недоступен", "warn");
+  }
+}
+
+function emptyPickerHelp() {
+  setHint(
+    "Список портов пуст (типично для Android). Нужно: 1) Google Chrome ≥138 (смотрите строку под BleFiles). 2) Настройки → Приложения → Chrome → Устройства поблизости = Разрешить. 3) HC-05 спарен и НЕ подключён к ноутбуку. 4) В Bluetooth телефона нажмите на HC-05 ещё раз (активное соединение). 5) Выкл/вкл Bluetooth на телефоне. 6) Открыть сайт в Chrome, не в WebView. Код picker’у устройства не «подкидывает» — их отдаёт система/Chrome.",
+    "warn"
+  );
+  log(
+    "Пустой выбор портов: это не фильтр в коде (на Android filters отключены). Смотрите diag выше и подсказку.",
+    "warn"
+  );
+}
+
+/**
+ * Windows: COM + filter 0x1101.
+ * Android: без filters; если уже был grant — можно взять getPorts().
+ */
+async function requestSerialPort() {
+  await logSerialDiagnostics();
+  const android = isAndroidUa();
+  const ver = chromeMajorVersion();
+
+  if (android && ver && ver < 138) {
+    log(
+      `Chrome ${ver} < 138: Serial over Bluetooth на Android почти наверняка пустой — обновите Chrome`,
+      "error"
+    );
+  }
+
+  try {
+    const existing = await navigator.serial.getPorts();
+    if (existing.length === 1) {
+      log("Беру единственный ранее выданный порт (без окна выбора)", "ok");
+      return existing[0];
+    }
+    if (existing.length > 1) {
+      log(`Ранее выдано ${existing.length} порт(ов) — откроется окно выбора`, "warn");
+    }
+  } catch (_) {
+    /* ignore */
+  }
+
+  if (android) {
+    log("Android: requestPort() без filters", "warn");
     return navigator.serial.requestPort();
   }
 
@@ -261,7 +314,6 @@ async function requestSerialPort() {
       filters: [{ bluetoothServiceClassId: SPP_SERVICE_CLASS }],
     });
   } catch (err) {
-    // Пустой список после фильтра → NotFoundError; иногда пользователь закрывает пустой диалог.
     if (err.name !== "NotFoundError") throw err;
     log("Фильтр 0x1101 пуст — повтор без filters", "warn");
     return navigator.serial.requestPort();
@@ -570,15 +622,12 @@ async function connectSerial() {
     port = await requestSerialPort();
   } catch (err) {
     if (err.name === "NotAllowedError") {
-      log(
-        isAndroidUa()
-          ? "Порт не выбран. Если список был пуст: Chrome≥138, разрешение «Устройства поблизости», HC-05 не занят ПК, BT выкл/вкл после сопряжения."
-          : "Подключение отменено",
-        "warn"
-      );
+      if (isAndroidUa()) emptyPickerHelp();
+      else log("Подключение отменено", "warn");
       return;
     }
     log(`requestPort: ${err.message}`, "error");
+    if (isAndroidUa()) emptyPickerHelp();
     return;
   }
 
