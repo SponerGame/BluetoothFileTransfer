@@ -1,4 +1,4 @@
-const CACHE = "blefiles-v12";
+const CACHE = "blefiles-v13";
 const ASSETS = [
   "./",
   "./index.html",

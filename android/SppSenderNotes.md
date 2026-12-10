@@ -5,12 +5,15 @@
 С **Chrome ≥ 138** на Android Classic SPP доступен через `navigator.serial`.
 
 1. Открывать **только в Google Chrome** (не WebView Telegram/VK).
-2. Chrome ≥ 138; разрешение **«Устройства поблизости»** для Chrome (Android 12+).
-3. Спарьте HC-05 в настройках Bluetooth; **отключите от Windows-ПК** (одно SPP-соединение).
-4. После сопряжения иногда нужен выкл/вкл Bluetooth на телефоне (обновить SDP).
-5. На сайте «Подключить SPP» — на Android код вызывает `requestPort()` **без** `filters`  
-   (строгий `bluetoothServiceClassId: 0x1101` на Android часто даёт пустой список).
+2. Chrome ≥ 138. На сайте сначала **«Разрешение рядом»** (триггерит системный диалог через Web Bluetooth),  
+   либо вручную: Приложения → Chrome → **Устройства поблизости** (+ иногда Геолокация).
+3. Спарьте HC-05; **отключите от Windows-ПК**.
+4. Выкл/вкл Bluetooth; в списке BT телефон «подключён» к HC-05.
+5. «Подключить SPP» — `requestPort()` без filters.
 6. Baud = UART STM32/HC-05.
+
+**Samsung ок, POCO пусто** при одном Chrome: часто OEM/бэкенд Serial over BT в Chrome, не баг сайта.  
+Смотрите `chrome://device-log` (Serial / Bluetooth). На Xiaomi отключите жёсткую экономию батареи для Chrome.
 
 Native RFCOMM — только если Web Serial недоступен.
 

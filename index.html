@@ -7,7 +7,8 @@
     <meta name="description" content="BleFiles — передача файлов на STM32 по Bluetooth Classic SPP" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link rel="manifest" href="./manifest.webmanifest?v=12" />
+    <link rel="manifest" href="./manifest.webmanifest?v=13" />
+    <meta http-equiv="Permissions-Policy" content="serial=(self), bluetooth=(self)" />
     <link rel="icon" href="./icons/icon-192.png" type="image/png" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -16,7 +17,7 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Syne:wght@600;700;800&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=12" />
+    <link rel="stylesheet" href="./styles.css?v=13" />
     <title>BleFiles</title>
   </head>
   <body>
@@ -37,6 +38,7 @@
           Bluetooth Classic SPP через Web Serial: спарьте HC-05 с телефоном, затем подключитесь здесь.
         </p>
         <div class="hero-actions">
+          <button type="button" id="permBtn" class="ghost">Разрешение «рядом»</button>
           <button type="button" id="sppBtn" class="primary">Подключить SPP</button>
           <button type="button" id="simBtn" class="ghost">Симулятор</button>
           <button type="button" id="disconnectBtn" class="ghost" disabled>Отключить</button>
@@ -123,6 +125,6 @@
       </section>
     </main>
 
-    <script type="module" src="./app.js?v=12"></script>
+    <script type="module" src="./app.js?v=13"></script>
   </body>
 </html>

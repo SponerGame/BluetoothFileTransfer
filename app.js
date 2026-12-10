@@ -19,7 +19,7 @@ import {
   beginAckLabel,
   chunkAckLabel,
   endAckLabel,
-} from "./protocol.js?v=12";
+} from "./protocol.js?v=13";
 
 const $ = (id) => document.getElementById(id);
 
@@ -30,14 +30,21 @@ function isAndroidUa() {
   return /Android/i.test(navigator.userAgent || "");
 }
 
+function isXiaomiFamilyUa() {
+  const ua = navigator.userAgent || "";
+  return /Xiaomi|Redmi|POCO|MiuiBrowser|HyperOS/i.test(ua);
+}
+
 function chromeMajorVersion() {
   const m = String(navigator.userAgent || "").match(/Chrome\/(\d+)/i);
   return m ? Number(m[1]) : 0;
 }
 
+
 const ui = {
   support: $("supportBanner"),
   envInfo: $("envInfo"),
+  permBtn: $("permBtn"),
   sppBtn: $("sppBtn"),
   simBtn: $("simBtn"),
   disconnectBtn: $("disconnectBtn"),
@@ -62,7 +69,7 @@ const ui = {
 };
 
 /** Показывать в UI / журнале (менять при заметных релизах PWA) */
-const APP_BUILD = "2026.04.10-spp12";
+const APP_BUILD = "2026.04.10-spp13";
 
 /** @type {"serial" | "sim" | null} */
 let mode = null;
@@ -165,6 +172,7 @@ function clearPendingAck() {
 function refreshActions() {
   const serialOk = "serial" in navigator;
   const linked = isConnected();
+  if (ui.permBtn) ui.permBtn.disabled = transferring;
   ui.sppBtn.disabled = !serialOk || linked || transferring;
   ui.simBtn.disabled = linked || transferring;
   ui.disconnectBtn.disabled = !mode;
@@ -225,8 +233,11 @@ function checkSupport() {
         : chromeVer
           ? ` Chrome ${chromeVer}.`
           : "";
+    const oem = isXiaomiFamilyUa()
+      ? " POCO/Xiaomi: часто режет BT у Chrome — сначала «Разрешение рядом», в настройках Chrome включите «Устройства поблизости» и Bluetooth; иногда нужен ещё доступ к геолокации."
+      : "";
     ui.support.textContent =
-      `Android:${verNote} 1) Спарьте HC-05 в настройках Bluetooth. 2) Отключите его от ПК (одно SPP-соединение). 3) Chrome → разрешения «Устройства поблизости». 4) «Подключить SPP» (без жёсткого фильтра). Baud = UART.`;
+      `Android:${verNote}${oem} Спарьте HC-05, отключите от ПК, нажмите «Разрешение рядом», затем «Подключить SPP». Baud = UART.`;
   } else {
     ui.support.hidden = false;
     ui.support.textContent =
@@ -265,12 +276,76 @@ async function logSerialDiagnostics() {
 }
 
 function emptyPickerHelp() {
+  const poco = isXiaomiFamilyUa()
+    ? " UA: Xiaomi/POCO — вручную Chrome → Устройства поблизости + Bluetooth, без жёсткой экономии батареи. "
+    : " ";
   setHint(
-    "Список портов пуст (типично для Android). Нужно: 1) Google Chrome ≥138 (смотрите строку под BleFiles). 2) Настройки → Приложения → Chrome → Устройства поблизости = Разрешить. 3) HC-05 спарен и НЕ подключён к ноутбуку. 4) В Bluetooth телефона нажмите на HC-05 ещё раз (активное соединение). 5) Выкл/вкл Bluetooth на телефоне. 6) Открыть сайт в Chrome, не в WebView. Код picker’у устройства не «подкидывает» — их отдаёт система/Chrome.",
+    `Список портов пуст. 1) «Разрешение рядом». 2) Настройки Chrome → Устройства поблизости (+ иногда Геолокация). 3) HC-05 не на ПК, в BT «подключён». 4) Chrome ≥138.${poco}Если на Samsung список есть, а на POCO пусто при том же Chrome — часто ограничение прошивки/Chrome Serial over BT, не кода сайта (chrome://device-log).`,
     "warn"
   );
   log(
-    "Пустой выбор портов: это не фильтр в коде (на Android filters отключены). Смотрите diag выше и подсказку.",
+    "Пустой picker: сначала «Разрешение рядом». Samsung✓ / POCO✗ при одном Chrome — типичный OEM/Serial-backend баг.",
+    "warn"
+  );
+}
+
+/** Сайт не может сам выдать Android «Устройства поблизости» — только спровоцировать диалог Chrome. */
+function openChromeAppSettings() {
+  if (!isAndroidUa()) {
+    log("Настройки приложения Chrome — только на Android", "warn");
+    return;
+  }
+  const pkg = "com.android.chrome";
+  const intent = `intent:#Intent;action=android.settings.APPLICATION_DETAILS_SETTINGS;data=package:${pkg};end`;
+  log(`Открываю настройки приложения ${pkg}…`);
+  window.location.href = intent;
+}
+
+/**
+ * Триггер системного разрешения Nearby devices / Bluetooth для Chrome:
+ * Web Bluetooth requestDevice часто показывает диалог ОС (даже если HC-05 — Classic и в списке BLE его нет).
+ */
+async function requestNearbyPermission() {
+  setHint(
+    "Сейчас Chrome может спросить «Устройства поблизости» / Bluetooth. Разрешите. Потом закройте BLE-выбор (HC-05 там может не быть — это нормально) и жмите «Подключить SPP».",
+    "ok"
+  );
+  log("Запрос разрешения «Устройства поблизости» через Web Bluetooth…");
+
+  if (!navigator.bluetooth) {
+    log("navigator.bluetooth нет — откройте разрешения Chrome вручную", "warn");
+    openChromeAppSettings();
+    return;
+  }
+
+  try {
+    // Жест пользователя уже есть (клик по кнопке)
+    await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: ["generic_access", "battery_service"],
+    });
+    log("Web Bluetooth: выбор подтверждён — разрешение скорее выдано", "ok");
+  } catch (err) {
+    const name = err?.name || "";
+    if (name === "NotFoundError") {
+      log(
+        "BLE-устройств не найдено — для HC-05 (Classic) так бывает. Диалог разрешения ОС мог уже пройти. Дальше: Подключить SPP.",
+        "warn"
+      );
+    } else if (name === "NotAllowedError") {
+      log(
+        "Отменено или запрещено. Откройте настройки Chrome и вручную включите «Устройства поблизости».",
+        "warn"
+      );
+      openChromeAppSettings();
+      return;
+    } else {
+      log(`Web Bluetooth: ${err.message}`, "warn");
+    }
+  }
+
+  setHint(
+    "Если разрешение выдали — жмите «Подключить SPP». На POCO/Xiaomi при пустом списке откройте настройки Chrome (кнопка снова) и проверьте Nearby + Bluetooth; часть прошивок ломает Serial over BT в новых Chrome.",
     "warn"
   );
 }
@@ -926,6 +1001,9 @@ async function abortTransfer() {
   }
 }
 
+ui.permBtn?.addEventListener("click", () =>
+  requestNearbyPermission().catch((e) => log(e.message, "error"))
+);
 ui.sppBtn.addEventListener("click", () => connectSerial().catch((e) => log(e.message, "error")));
 ui.simBtn.addEventListener("click", () => connectSim());
 ui.disconnectBtn.addEventListener("click", () => disconnect());
