@@ -26,16 +26,16 @@
 | `Src/ble_files_sha256.c` | SHA-256 (без mbedTLS) |
 | `examples/stm32_spp_fatfs_glue.c` | пример UART + FatFS |
 
-## Подключение (ваш API `uint8_t*`, `uint16_t`)
+## Подключение
 
 ```c
-/* TX — как BtClassic_Write(packet, size) */
+/* TX в SPP: ACK/ответы на телефон (PWA). 0 = ok */
 static int my_write(void *user, uint8_t *packet, uint16_t size) {
   (void)user;
-  return BtClassic_Write(packet, size); /* 0 = ok */
+  return BtClassic_Write(packet, size);
 }
 
-/* RX — из колбэка стека */
+/* RX из SPP: байты от телефона → приём файла */
 void BtClassic_OnRx(uint8_t *packet, uint16_t size) {
   BleFilesSpp_OnPacket(&spp, packet, size);
 }
@@ -43,16 +43,15 @@ void BtClassic_OnRx(uint8_t *packet, uint16_t size) {
 BleFilesSpp spp;
 BleFilesSppConfig cfg = {0};
 cfg.write_packet = my_write;
-cfg.file_open = ...;
-cfg.file_write = ...;
-cfg.file_commit = ...;
-cfg.file_abort = ...;
+cfg.file_open = ...;    /* открыть temp под имя файла */
+cfg.file_write = ...;   /* дописать проверенный чанк */
+cfg.file_commit = ...;  /* rename temp → финальный файл */
+cfg.file_abort = ...;   /* удалить temp при сбое */
 cfg.max_payload = 512;
 BleFilesSpp_Init(&spp, &cfg);
 ```
 
-Библиотека сама собирает кадр BleFiles в один `packet` и один раз вызывает `write_packet`.  
-На приёме `OnPacket` кормит потоковый парсер (можно отдавать куски UART или целые буферы BT).
+`write_packet` — один полный кадр наружу; `OnPacket` — входящий поток с PWA.
 
 ## Телефон / PWA
 
