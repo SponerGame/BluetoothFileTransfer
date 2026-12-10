@@ -2,15 +2,17 @@
 
 ## Предпочтительно: Web Serial в Chrome
 
-С **Chrome ~138+** на Android Classic SPP доступен через `navigator.serial`  
-(то же, что кнопка **Подключить SPP** на сайте):
+С **Chrome ≥ 138** на Android Classic SPP доступен через `navigator.serial`.
 
-1. Спарьте HC-05/модуль в настройках Bluetooth Android.
-2. Откройте PWA по HTTPS.
-3. «Подключить SPP» → выберите устройство (фильтр UUID `0x1101`).
-4. Baud должен совпасть с UART STM32 (часто 9600 или 115200).
+1. Открывать **только в Google Chrome** (не WebView Telegram/VK).
+2. Chrome ≥ 138; разрешение **«Устройства поблизости»** для Chrome (Android 12+).
+3. Спарьте HC-05 в настройках Bluetooth; **отключите от Windows-ПК** (одно SPP-соединение).
+4. После сопряжения иногда нужен выкл/вкл Bluetooth на телефоне (обновить SDP).
+5. На сайте «Подключить SPP» — на Android код вызывает `requestPort()` **без** `filters`  
+   (строгий `bluetoothServiceClassId: 0x1101` на Android часто даёт пустой список).
+6. Baud = UART STM32/HC-05.
 
-Native RFCOMM нужен только если Web Serial недоступен (старый Chrome / не Chrome).
+Native RFCOMM — только если Web Serial недоступен.
 
 ## Native RFCOMM (запасной путь)
 

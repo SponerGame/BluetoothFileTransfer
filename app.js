@@ -23,8 +23,17 @@ import {
 
 const $ = (id) => document.getElementById(id);
 
-/** Classic SPP UUID (0x1101) for Web Serial filters */
+/** Classic SPP UUID (0x1101) — filter only on desktop; Android SDP often fails with it */
 const SPP_SERVICE_CLASS = 0x1101;
+
+function isAndroidUa() {
+  return /Android/i.test(navigator.userAgent || "");
+}
+
+function chromeMajorVersion() {
+  const m = String(navigator.userAgent || "").match(/Chrome\/(\d+)/i);
+  return m ? Number(m[1]) : 0;
+}
 
 const ui = {
   support: $("supportBanner"),
@@ -165,17 +174,65 @@ function refreshActions() {
 function checkSupport() {
   const serialOk = "serial" in navigator;
   const secure = window.isSecureContext;
+  const android = isAndroidUa();
+  const chromeVer = chromeMajorVersion();
+
   if (!serialOk || !secure) {
     ui.support.hidden = false;
     ui.support.textContent = !secure
       ? "Нужен HTTPS (GitHub Pages) или localhost."
-      : "Web Serial нет в этом браузере. Нужен Chrome (desktop 117+ / Android 138+). Можно «Симулятор».";
+      : android
+        ? "Web Serial нет. Откройте в Google Chrome (не WebView/Telegram), версия ≥ 138. Можно «Симулятор»."
+        : "Web Serial нет в этом браузере. Нужен Chrome. Можно «Симулятор».";
+  } else if (android) {
+    ui.support.hidden = false;
+    const verNote =
+      chromeVer && chromeVer < 138
+        ? ` Сейчас Chrome ${chromeVer} — для Serial over BT нужен ≥ 138.`
+        : chromeVer
+          ? ` Chrome ${chromeVer}.`
+          : "";
+    ui.support.textContent =
+      `Android:${verNote} 1) Спарьте HC-05 в настройках Bluetooth. 2) Отключите его от ПК (одно SPP-соединение). 3) Chrome → разрешения «Устройства поблизости». 4) «Подключить SPP» (без жёсткого фильтра). Baud = UART.`;
   } else {
     ui.support.hidden = false;
     ui.support.textContent =
-      "Classic SPP: сначала спарьте модуль в настройках Bluetooth ОС, затем «Подключить SPP» (Web Serial). Скорость UART должна совпадать с STM32/HC-05.";
+      "Classic SPP: спарьте модуль в Bluetooth ОС, затем «Подключить SPP». Скорость UART = STM32/HC-05.";
   }
   refreshActions();
+}
+
+/**
+ * Windows: COM/mapped ports + filter 0x1101 обычно ок.
+ * Android: нет виртуальных COM; Chrome читает SDP. Строгий filters часто даёт
+ * пустой picker → NotAllowedError при отмене, и старый код не делал fallback.
+ * Поэтому на Android сразу requestPort() без filters.
+ */
+async function requestSerialPort() {
+  const android = isAndroidUa();
+
+  if (android) {
+    log("Android: requestPort() без filters (надёжнее для RFCOMM/SDP)", "warn");
+    const ver = chromeMajorVersion();
+    if (ver && ver < 138) {
+      log(
+        `Chrome ${ver} < 138: Serial over Bluetooth на Android может не работать — обновите Chrome`,
+        "warn"
+      );
+    }
+    return navigator.serial.requestPort();
+  }
+
+  try {
+    return await navigator.serial.requestPort({
+      filters: [{ bluetoothServiceClassId: SPP_SERVICE_CLASS }],
+    });
+  } catch (err) {
+    // Пустой список после фильтра → NotFoundError; иногда пользователь закрывает пустой диалог.
+    if (err.name !== "NotFoundError") throw err;
+    log("Фильтр 0x1101 пуст — повтор без filters", "warn");
+    return navigator.serial.requestPort();
+  }
 }
 
 function waitAck(expectType, timeoutMs = ACK_TIMEOUT_MS) {
@@ -477,18 +534,15 @@ async function connectSerial() {
   let port;
   try {
     log(`Запрос SPP / serial-порта (baud ${baud})…`);
-    try {
-      port = await navigator.serial.requestPort({
-        filters: [{ bluetoothServiceClassId: SPP_SERVICE_CLASS }],
-      });
-    } catch (err) {
-      if (err.name !== "NotFoundError") throw err;
-      log("SPP-фильтр пуст — показываю все serial-порты", "warn");
-      port = await navigator.serial.requestPort();
-    }
+    port = await requestSerialPort();
   } catch (err) {
     if (err.name === "NotAllowedError") {
-      log("Подключение отменено", "warn");
+      log(
+        isAndroidUa()
+          ? "Порт не выбран. Если список был пуст: Chrome≥138, разрешение «Устройства поблизости», HC-05 не занят ПК, BT выкл/вкл после сопряжения."
+          : "Подключение отменено",
+        "warn"
+      );
       return;
     }
     log(`requestPort: ${err.message}`, "error");
