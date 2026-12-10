@@ -1,7 +1,7 @@
 {
   "name": "BleFiles",
   "short_name": "BleFiles",
-  "description": "Передача файлов на ESP32 по Bluetooth Low Energy",
+  "description": "Передача файлов на STM32 по Bluetooth Classic SPP",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
