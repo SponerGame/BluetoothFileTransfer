@@ -79,6 +79,13 @@ body {
   margin: 0 auto;
 }
 
+.brand-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
 .brand {
   margin: 0;
   font-family: var(--font-display);
@@ -91,6 +98,15 @@ body {
   background-clip: text;
   color: transparent;
   animation: brandIn 0.7s ease-out both;
+}
+
+.env-info {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+  word-break: break-word;
 }
 
 @keyframes brandIn {

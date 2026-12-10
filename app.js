@@ -37,6 +37,7 @@ function chromeMajorVersion() {
 
 const ui = {
   support: $("supportBanner"),
+  envInfo: $("envInfo"),
   sppBtn: $("sppBtn"),
   simBtn: $("simBtn"),
   disconnectBtn: $("disconnectBtn"),
@@ -59,6 +60,9 @@ const ui = {
   clearLog: $("clearLog"),
   installBtn: $("installBtn"),
 };
+
+/** Показывать в UI / журнале (менять при заметных релизах PWA) */
+const APP_BUILD = "2026.04.10-spp10";
 
 /** @type {"serial" | "sim" | null} */
 let mode = null;
@@ -171,7 +175,36 @@ function refreshActions() {
   if (ui.baudSelect) ui.baudSelect.disabled = linked || transferring;
 }
 
+function platformLabel() {
+  const ua = navigator.userAgent || "";
+  if (/Android/i.test(ua)) return "Android";
+  if (/Windows/i.test(ua)) return "Windows";
+  if (/Mac OS X|Macintosh/i.test(ua)) return "macOS";
+  if (/Linux/i.test(ua)) return "Linux";
+  if (/iPhone|iPad|iPod/i.test(ua)) return "iOS";
+  return "other";
+}
+
+function updateEnvInfo() {
+  if (!ui.envInfo) return;
+  const chromeVer = chromeMajorVersion();
+  const serialOk = "serial" in navigator;
+  const secure = window.isSecureContext;
+  const parts = [
+    `build ${APP_BUILD}`,
+    platformLabel(),
+    chromeVer ? `Chrome ${chromeVer}` : "не Chrome?",
+    serialOk ? "Web Serial ✓" : "Web Serial ✗",
+    secure ? "HTTPS ✓" : "не secure",
+  ];
+  if (isAndroidUa() && chromeVer && chromeVer < 138) {
+    parts.push("нужен Chrome ≥138");
+  }
+  ui.envInfo.textContent = parts.join(" · ");
+}
+
 function checkSupport() {
+  updateEnvInfo();
   const serialOk = "serial" in navigator;
   const secure = window.isSecureContext;
   const android = isAndroidUa();
